@@ -3,8 +3,8 @@ const router = express.Router();
 const auth = require('../middleware/auth');
 const db = require('../config/database');
 
-// 获取分类列表
-router.get('/list', auth, (req, res) => {
+// 获取分类列表（公开）
+router.get('/list', (req, res) => {
   try {
     const categories = db.prepare(`
       SELECT c.*, 
@@ -13,105 +13,46 @@ router.get('/list', auth, (req, res) => {
       FROM categories c
       ORDER BY c.sort_order, c.id
     `).all();
-
-    res.json({
-      success: true,
-      categories
-    });
+    res.json({ success: true, categories });
   } catch (error) {
-    console.error('获取分类错误:', error);
-    res.status(500).json({
-      success: false,
-      message: '获取分类失败'
-    });
+    res.status(500).json({ success: false, message: '获取分类失败' });
   }
 });
 
-// 创建分类
+// 创建分类（需登录）
 router.post('/create', auth, (req, res) => {
   try {
     const { name, parentId, sortOrder = 0 } = req.body;
-
-    if (!name) {
-      return res.status(400).json({
-        success: false,
-        message: '分类名称不能为空'
-      });
-    }
-
-    const result = db.prepare(
-      'INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)'
-    ).run(name, parentId || null, sortOrder);
-
-    res.json({
-      success: true,
-      message: '创建成功',
-      category: {
-        id: result.lastInsertRowid,
-        name,
-        parentId,
-        sortOrder
-      }
-    });
+    if (!name) return res.status(400).json({ success: false, message: '分类名称不能为空' });
+    const result = db.prepare('INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)').run(name, parentId || null, sortOrder);
+    res.json({ success: true, message: '创建成功', category: { id: result.lastInsertRowid, name, parentId, sortOrder } });
   } catch (error) {
-    console.error('创建分类错误:', error);
-    res.status(500).json({
-      success: false,
-      message: '创建分类失败'
-    });
+    res.status(500).json({ success: false, message: '创建分类失败' });
   }
 });
 
-// 更新分类
+// 更新分类（需登录）
 router.put('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
     const { name, parentId, sortOrder } = req.body;
-
-    db.prepare(
-      'UPDATE categories SET name = ?, parent_id = ?, sort_order = ? WHERE id = ?'
-    ).run(name, parentId || null, sortOrder || 0, id);
-
-    res.json({
-      success: true,
-      message: '更新成功'
-    });
+    db.prepare('UPDATE categories SET name = ?, parent_id = ?, sort_order = ? WHERE id = ?').run(name, parentId || null, sortOrder || 0, id);
+    res.json({ success: true, message: '更新成功' });
   } catch (error) {
-    console.error('更新分类错误:', error);
-    res.status(500).json({
-      success: false,
-      message: '更新分类失败'
-    });
+    res.status(500).json({ success: false, message: '更新分类失败' });
   }
 });
 
-// 删除分类
+// 删除分类（需登录）
 router.delete('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
-
-    // 检查是否有子分类
     const children = db.prepare('SELECT id FROM categories WHERE parent_id = ?').all(id);
-
-    if (children.length > 0) {
-      return res.status(400).json({
-        success: false,
-        message: '该分类下有子分类，无法删除'
-      });
-    }
-
+    if (children.length > 0) return res.status(400).json({ success: false, message: '该分类下有子分类，无法删除' });
     db.prepare('DELETE FROM categories WHERE id = ?').run(id);
-
-    res.json({
-      success: true,
-      message: '删除成功'
-    });
+    res.json({ success: true, message: '删除成功' });
   } catch (error) {
-    console.error('删除分类错误:', error);
-    res.status(500).json({
-      success: false,
-      message: '删除分类失败'
-    });
+    res.status(500).json({ success: false, message: '删除分类失败' });
   }
 });
 

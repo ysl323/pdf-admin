@@ -2,35 +2,21 @@
   <div class="login-page">
     <el-card class="login-card">
       <template #header>
-        <h2>PDF管理系统</h2>
+        <h2>登录</h2>
       </template>
       <el-form :model="form" :rules="rules" ref="formRef" @submit.prevent="handleLogin">
         <el-form-item prop="username">
-          <el-input
-            v-model="form.username"
-            placeholder="用户名"
-            :prefix-icon="User"
-          />
+          <el-input v-model="form.username" placeholder="用户名" :prefix-icon="User" />
         </el-form-item>
         <el-form-item prop="password">
-          <el-input
-            v-model="form.password"
-            type="password"
-            placeholder="密码"
-            :prefix-icon="Lock"
-            show-password
-          />
+          <el-input v-model="form.password" type="password" placeholder="密码" :prefix-icon="Lock" show-password />
         </el-form-item>
         <el-form-item>
-          <el-button
-            type="primary"
-            native-type="submit"
-            :loading="loading"
-            style="width: 100%"
-          >
-            登录
-          </el-button>
+          <el-button type="primary" native-type="submit" :loading="loading" style="width: 100%">登录</el-button>
         </el-form-item>
+        <div class="register-link">
+          没有账号？<router-link to="/register">立即注册</router-link>
+        </div>
       </el-form>
     </el-card>
   </div>
@@ -67,7 +53,12 @@ const handleLogin = async () => {
     
     if (result.success) {
       ElMessage.success('登录成功')
-      router.push('/')
+      // 管理员跳转到后台，普通用户跳转到首页
+      if (result.user.role === 'admin') {
+        router.push('/admin')
+      } else {
+        router.push('/')
+      }
     } else {
       ElMessage.error(result.message || '登录失败')
     }
@@ -81,7 +72,7 @@ const handleLogin = async () => {
 
 <style scoped>
 .login-page {
-  height: 100vh;
+  min-height: calc(100vh - 60px);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -95,6 +86,15 @@ const handleLogin = async () => {
 .login-card h2 {
   text-align: center;
   margin: 0;
-  color: #303133;
+}
+
+.register-link {
+  text-align: center;
+  color: #909399;
+}
+
+.register-link a {
+  color: #409eff;
+  text-decoration: none;
 }
 </style>
