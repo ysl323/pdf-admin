@@ -25,10 +25,10 @@
         </el-select>
       </div>
       
-      <el-table :data="pdfs" v-loading="loading" stripe>
+      <el-table :data="pdfs" v-loading="loading" stripe @row-click="viewPdf" class="clickable-table">
         <el-table-column prop="original_name" label="文件名" min-width="200">
           <template #default="{ row }">
-            <div class="pdf-name">
+            <div class="pdf-name clickable">
               <el-icon color="#409eff"><Document /></el-icon>
               <span>{{ row.original_name }}</span>
             </div>
@@ -46,11 +46,6 @@
         </el-table-column>
         <el-table-column label="上传时间" width="120">
           <template #default="{ row }">{{ formatDate(row.created_at) }}</template>
-        </el-table-column>
-        <el-table-column label="操作" width="100" fixed="right">
-          <template #default="{ row }">
-            <el-button type="primary" size="small" @click="viewPdf(row)">查看</el-button>
-          </template>
         </el-table-column>
       </el-table>
       
@@ -222,6 +217,23 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
+}
+
+.pdf-name.clickable {
+  cursor: pointer;
+  color: #409eff;
+}
+
+.pdf-name.clickable:hover {
+  text-decoration: underline;
+}
+
+.clickable-table :deep(.el-table__row) {
+  cursor: pointer;
+}
+
+.clickable-table :deep(.el-table__row:hover) {
+  background-color: #ecf5ff;
 }
 
 .alias-tag {
