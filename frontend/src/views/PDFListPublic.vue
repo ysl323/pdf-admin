@@ -65,8 +65,13 @@
     </div>
     
     <!-- PDF详情弹窗 -->
-    <el-dialog v-model="showDetail" :title="currentPdf?.original_name" width="80%" top="5vh">
-      <div v-if="!hasPermission" class="no-permission">
+    <el-dialog v-model="showDetail" :title="currentPdf?.original_name" width="80%" top="5vh" @close="closeDetail">
+      <div v-if="!authStore.isLoggedIn" class="no-permission">
+        <el-icon size="64" color="#e6a23c"><WarningFilled /></el-icon>
+        <p>请先登录后查看PDF内容</p>
+        <el-button type="primary" @click="$router.push('/login'); showDetail = false;">去登录</el-button>
+      </div>
+      <div v-else-if="!hasPermission" class="no-permission">
         <el-icon size="64" color="#f56c6c"><WarningFilled /></el-icon>
         <p>您的会员已过期，请联系管理员续费后查看</p>
         <el-button type="primary" @click="showDetail = false">我知道了</el-button>
@@ -79,12 +84,11 @@
 </template>
 
 <script setup>
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { Search, Document, WarningFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import api from '../utils/api'
-import { ElMessage } from 'element-plus'
 
 const route = useRoute()
 const authStore = useAuthStore()
@@ -101,6 +105,7 @@ const total = ref(0)
 const showDetail = ref(false)
 const currentPdf = ref(null)
 const hasPermission = ref(false)
+const loadingDetail = ref(false)
 
 const pdfUrl = computed(() => {
   if (!currentPdf.value) return ''
@@ -127,15 +132,16 @@ const loadData = async () => {
 }
 
 const viewPdf = async (pdf) => {
+  currentPdf.value = pdf
+  showDetail.value = true
+  hasPermission.value = false
+  
   if (!authStore.isLoggedIn) {
-    ElMessage.warning('请先登录后查看')
     return
   }
   
-  currentPdf.value = pdf
-  showDetail.value = true
-  
   // 检查权限
+  loadingDetail.value = true
   try {
     const res = await api.get(`/pdf/${pdf.id}`)
     if (res.data.success) {
@@ -145,11 +151,15 @@ const viewPdf = async (pdf) => {
   } catch (error) {
     if (error.response?.status === 403) {
       hasPermission.value = false
-    } else {
-      ElMessage.error('获取详情失败')
-      showDetail.value = false
     }
+  } finally {
+    loadingDetail.value = false
   }
+}
+
+const closeDetail = () => {
+  currentPdf.value = null
+  hasPermission.value = false
 }
 
 const formatSize = (bytes) => {
@@ -164,6 +174,16 @@ const formatDate = (date) => {
   if (!date) return ''
   return new Date(date).toLocaleDateString('zh-CN')
 }
+
+// 监听路由参数，自动打开详情
+watch(() => route.query.viewId, async (viewId) => {
+  if (viewId) {
+    const pdf = pdfs.value.find(p => p.id === parseInt(viewId))
+    if (pdf) {
+      viewPdf(pdf)
+    }
+  }
+}, { immediate: true })
 
 onMounted(() => {
   if (route.query.keyword) keyword.value = route.query.keyword
