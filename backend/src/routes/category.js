@@ -1,18 +1,18 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
-const pool = require('../config/database');
+const db = require('../config/database');
 
 // 获取分类列表
-router.get('/list', auth, async (req, res) => {
+router.get('/list', auth, (req, res) => {
   try {
-    const [categories] = await pool.query(`
+    const categories = db.prepare(`
       SELECT c.*, 
         (SELECT COUNT(*) FROM pdfs WHERE category_id = c.id) as pdf_count,
         (SELECT name FROM categories WHERE id = c.parent_id) as parent_name
       FROM categories c
       ORDER BY c.sort_order, c.id
-    `);
+    `).all();
 
     res.json({
       success: true,
@@ -28,7 +28,7 @@ router.get('/list', auth, async (req, res) => {
 });
 
 // 创建分类
-router.post('/create', auth, async (req, res) => {
+router.post('/create', auth, (req, res) => {
   try {
     const { name, parentId, sortOrder = 0 } = req.body;
 
@@ -39,16 +39,15 @@ router.post('/create', auth, async (req, res) => {
       });
     }
 
-    const [result] = await pool.query(
-      'INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)',
-      [name, parentId || null, sortOrder]
-    );
+    const result = db.prepare(
+      'INSERT INTO categories (name, parent_id, sort_order) VALUES (?, ?, ?)'
+    ).run(name, parentId || null, sortOrder);
 
     res.json({
       success: true,
       message: '创建成功',
       category: {
-        id: result.insertId,
+        id: result.lastInsertRowid,
         name,
         parentId,
         sortOrder
@@ -64,15 +63,14 @@ router.post('/create', auth, async (req, res) => {
 });
 
 // 更新分类
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
     const { name, parentId, sortOrder } = req.body;
 
-    await pool.query(
-      'UPDATE categories SET name = ?, parent_id = ?, sort_order = ? WHERE id = ?',
-      [name, parentId || null, sortOrder || 0, id]
-    );
+    db.prepare(
+      'UPDATE categories SET name = ?, parent_id = ?, sort_order = ? WHERE id = ?'
+    ).run(name, parentId || null, sortOrder || 0, id);
 
     res.json({
       success: true,
@@ -88,15 +86,12 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // 删除分类
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
 
     // 检查是否有子分类
-    const [children] = await pool.query(
-      'SELECT id FROM categories WHERE parent_id = ?',
-      [id]
-    );
+    const children = db.prepare('SELECT id FROM categories WHERE parent_id = ?').all(id);
 
     if (children.length > 0) {
       return res.status(400).json({
@@ -105,7 +100,7 @@ router.delete('/:id', auth, async (req, res) => {
       });
     }
 
-    await pool.query('DELETE FROM categories WHERE id = ?', [id]);
+    db.prepare('DELETE FROM categories WHERE id = ?').run(id);
 
     res.json({
       success: true,

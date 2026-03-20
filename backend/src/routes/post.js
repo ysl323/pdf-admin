@@ -1,10 +1,10 @@
 const express = require('express');
 const router = express.Router();
 const auth = require('../middleware/auth');
-const pool = require('../config/database');
+const db = require('../config/database');
 
 // 获取帖子列表
-router.get('/list', auth, async (req, res) => {
+router.get('/list', auth, (req, res) => {
   try {
     const { keyword, page = 1, pageSize = 20 } = req.query;
     const offset = (page - 1) * pageSize;
@@ -27,7 +27,7 @@ router.get('/list', auth, async (req, res) => {
     sql += ` ORDER BY p.created_at DESC LIMIT ? OFFSET ?`;
     params.push(parseInt(pageSize), parseInt(offset));
 
-    const [posts] = await pool.query(sql, params);
+    const posts = db.prepare(sql).all(...params);
 
     // 获取总数
     let countSql = 'SELECT COUNT(*) as total FROM posts WHERE 1=1';
@@ -36,7 +36,7 @@ router.get('/list', auth, async (req, res) => {
       countSql += ` WHERE title LIKE ? OR content LIKE ?`;
       countParams.push(`%${keyword}%`, `%${keyword}%`);
     }
-    const [[{ total }]] = await pool.query(countSql, countParams);
+    const { total } = db.prepare(countSql).get(...countParams);
 
     res.json({
       success: true,
@@ -57,20 +57,20 @@ router.get('/list', auth, async (req, res) => {
 });
 
 // 获取单个帖子
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
 
-    const [posts] = await pool.query(`
+    const post = db.prepare(`
       SELECT p.*, u.username as author_name,
         pdf.original_name as pdf_name
       FROM posts p
       LEFT JOIN users u ON p.user_id = u.id
       LEFT JOIN pdfs pdf ON p.pdf_id = pdf.id
       WHERE p.id = ?
-    `, [id]);
+    `).get(id);
 
-    if (posts.length === 0) {
+    if (!post) {
       return res.status(404).json({
         success: false,
         message: '帖子不存在'
@@ -79,7 +79,7 @@ router.get('/:id', auth, async (req, res) => {
 
     res.json({
       success: true,
-      post: posts[0]
+      post
     });
   } catch (error) {
     console.error('获取帖子错误:', error);
@@ -91,7 +91,7 @@ router.get('/:id', auth, async (req, res) => {
 });
 
 // 创建帖子
-router.post('/create', auth, async (req, res) => {
+router.post('/create', auth, (req, res) => {
   try {
     const { title, content, pdfId } = req.body;
 
@@ -102,16 +102,15 @@ router.post('/create', auth, async (req, res) => {
       });
     }
 
-    const [result] = await pool.query(
-      'INSERT INTO posts (user_id, title, content, pdf_id) VALUES (?, ?, ?, ?)',
-      [req.user.id, title, content || '', pdfId || null]
-    );
+    const result = db.prepare(
+      'INSERT INTO posts (user_id, title, content, pdf_id) VALUES (?, ?, ?, ?)'
+    ).run(req.user.id, title, content || '', pdfId || null);
 
     res.json({
       success: true,
       message: '创建成功',
       post: {
-        id: result.insertId,
+        id: result.lastInsertRowid,
         title,
         content,
         pdfId
@@ -127,31 +126,29 @@ router.post('/create', auth, async (req, res) => {
 });
 
 // 更新帖子
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
     const { title, content, pdfId } = req.body;
 
     // 检查是否是作者
-    const [posts] = await pool.query('SELECT user_id FROM posts WHERE id = ?', [id]);
-    if (posts.length === 0) {
+    const post = db.prepare('SELECT user_id FROM posts WHERE id = ?').get(id);
+    if (!post) {
       return res.status(404).json({
         success: false,
         message: '帖子不存在'
       });
     }
 
-    if (posts[0].user_id !== req.user.id) {
+    if (post.user_id !== req.user.id) {
       return res.status(403).json({
         success: false,
         message: '无权限修改此帖子'
       });
     }
 
-    await pool.query(
-      'UPDATE posts SET title = ?, content = ?, pdf_id = ? WHERE id = ?',
-      [title, content || '', pdfId || null, id]
-    );
+    db.prepare('UPDATE posts SET title = ?, content = ?, pdf_id = ? WHERE id = ?')
+      .run(title, content || '', pdfId || null, id);
 
     res.json({
       success: true,
@@ -167,27 +164,27 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // 删除帖子
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
 
     // 检查是否是作者
-    const [posts] = await pool.query('SELECT user_id FROM posts WHERE id = ?', [id]);
-    if (posts.length === 0) {
+    const post = db.prepare('SELECT user_id FROM posts WHERE id = ?').get(id);
+    if (!post) {
       return res.status(404).json({
         success: false,
         message: '帖子不存在'
       });
     }
 
-    if (posts[0].user_id !== req.user.id) {
+    if (post.user_id !== req.user.id) {
       return res.status(403).json({
         success: false,
         message: '无权限删除此帖子'
       });
     }
 
-    await pool.query('DELETE FROM posts WHERE id = ?', [id]);
+    db.prepare('DELETE FROM posts WHERE id = ?').run(id);
 
     res.json({
       success: true,

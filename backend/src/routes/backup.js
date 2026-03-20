@@ -1,21 +1,25 @@
 const express = require('express');
 const router = express.Router();
+const multer = require('multer');
 const archiver = require('archiver');
 const unzipper = require('unzipper');
 const fs = require('fs');
 const path = require('path');
 const auth = require('../middleware/auth');
-const pool = require('../config/database');
+const db = require('../config/database');
+
+// 配置上传
+const upload = multer({ dest: path.join(__dirname, '../../uploads/temp') });
 
 // 导出备份
-router.get('/export', auth, async (req, res) => {
+router.get('/export', auth, (req, res) => {
   try {
     // 获取所有数据
-    const [users] = await pool.query('SELECT id, username, email, created_at FROM users');
-    const [categories] = await pool.query('SELECT * FROM categories');
-    const [pdfs] = await pool.query('SELECT * FROM pdfs');
-    const [aliases] = await pool.query('SELECT * FROM pdf_aliases');
-    const [posts] = await pool.query('SELECT * FROM posts');
+    const users = db.prepare('SELECT id, username, email, created_at FROM users').all();
+    const categories = db.prepare('SELECT * FROM categories').all();
+    const pdfs = db.prepare('SELECT * FROM pdfs').all();
+    const aliases = db.prepare('SELECT * FROM pdf_aliases').all();
+    const posts = db.prepare('SELECT * FROM posts').all();
 
     const backupData = {
       version: '1.0',
@@ -33,6 +37,12 @@ router.get('/export', auth, async (req, res) => {
     const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
     const backupFileName = `backup_${timestamp}.zip`;
     const backupPath = path.join(__dirname, '../../uploads', backupFileName);
+
+    // 确保目录存在
+    const uploadsDir = path.join(__dirname, '../../uploads');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
+    }
 
     // 创建ZIP文件
     const output = fs.createWriteStream(backupPath);
@@ -74,7 +84,7 @@ router.get('/export', auth, async (req, res) => {
 });
 
 // 导入备份
-router.post('/import', auth, async (req, res) => {
+router.post('/import', auth, upload.single('file'), async (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -87,9 +97,10 @@ router.post('/import', auth, async (req, res) => {
     const extractPath = path.join(__dirname, '../../uploads/temp_import');
 
     // 创建临时目录
-    if (!fs.existsSync(extractPath)) {
-      fs.mkdirSync(extractPath, { recursive: true });
+    if (fs.existsSync(extractPath)) {
+      fs.rmSync(extractPath, { recursive: true });
     }
+    fs.mkdirSync(extractPath, { recursive: true });
 
     // 解压文件
     await new Promise((resolve, reject) => {
@@ -111,49 +122,40 @@ router.post('/import', auth, async (req, res) => {
     const backupData = JSON.parse(fs.readFileSync(dataPath, 'utf8'));
 
     // 开始事务
-    const connection = await pool.getConnection();
-    await connection.beginTransaction();
+    db.exec('BEGIN TRANSACTION');
 
     try {
       // 清空现有数据（保留用户）
-      await connection.query('DELETE FROM posts');
-      await connection.query('DELETE FROM pdf_aliases');
-      await connection.query('DELETE FROM pdfs');
-      await connection.query('DELETE FROM categories');
+      db.prepare('DELETE FROM posts').run();
+      db.prepare('DELETE FROM pdf_aliases').run();
+      db.prepare('DELETE FROM pdfs').run();
+      db.prepare('DELETE FROM categories').run();
 
       // 导入分类
+      const insertCategory = db.prepare('INSERT INTO categories (id, name, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?)');
       for (const category of backupData.data.categories) {
-        await connection.query(
-          'INSERT INTO categories (id, name, parent_id, sort_order, created_at) VALUES (?, ?, ?, ?, ?)',
-          [category.id, category.name, category.parent_id, category.sort_order, category.created_at]
-        );
+        insertCategory.run(category.id, category.name, category.parent_id, category.sort_order, category.created_at);
       }
 
       // 导入PDF
+      const insertPdf = db.prepare('INSERT INTO pdfs (id, filename, original_name, file_path, file_size, category_id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)');
       for (const pdf of backupData.data.pdfs) {
-        await connection.query(
-          'INSERT INTO pdfs (id, filename, original_name, file_path, file_size, category_id, user_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [pdf.id, pdf.filename, pdf.original_name, pdf.file_path, pdf.file_size, pdf.category_id, pdf.user_id, pdf.created_at, pdf.updated_at]
-        );
+        insertPdf.run(pdf.id, pdf.filename, pdf.original_name, pdf.file_path, pdf.file_size, pdf.category_id, pdf.user_id, pdf.created_at, pdf.updated_at);
       }
 
       // 导入别名
+      const insertAlias = db.prepare('INSERT INTO pdf_aliases (id, pdf_id, alias_name, created_at) VALUES (?, ?, ?, ?)');
       for (const alias of backupData.data.aliases) {
-        await connection.query(
-          'INSERT INTO pdf_aliases (id, pdf_id, alias_name, created_at) VALUES (?, ?, ?, ?)',
-          [alias.id, alias.pdf_id, alias.alias_name, alias.created_at]
-        );
+        insertAlias.run(alias.id, alias.pdf_id, alias.alias_name, alias.created_at);
       }
 
       // 导入帖子
+      const insertPost = db.prepare('INSERT INTO posts (id, user_id, title, content, pdf_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
       for (const post of backupData.data.posts) {
-        await connection.query(
-          'INSERT INTO posts (id, user_id, title, content, pdf_id, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          [post.id, post.user_id, post.title, post.content, post.pdf_id, post.created_at, post.updated_at]
-        );
+        insertPost.run(post.id, post.user_id, post.title, post.content, post.pdf_id, post.created_at, post.updated_at);
       }
 
-      await connection.commit();
+      db.exec('COMMIT');
 
       // 复制PDF文件
       const sourceFiles = path.join(extractPath, 'files');
@@ -181,10 +183,8 @@ router.post('/import', auth, async (req, res) => {
         }
       });
     } catch (err) {
-      await connection.rollback();
+      db.exec('ROLLBACK');
       throw err;
-    } finally {
-      connection.release();
     }
   } catch (error) {
     console.error('导入备份错误:', error);
@@ -193,14 +193,6 @@ router.post('/import', auth, async (req, res) => {
       message: '导入备份失败: ' + error.message
     });
   }
-});
-
-// 需要配置multer处理上传
-const multer = require('multer');
-const upload = multer({ dest: path.join(__dirname, '../../uploads/temp') });
-
-router.post('/import', auth, upload.single('file'), async (req, res, next) => {
-  // 这里会被上面的路由覆盖，需要合并
 });
 
 module.exports = router;

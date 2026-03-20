@@ -1,24 +1,20 @@
-const mysql = require('mysql2/promise');
+const Database = require('better-sqlite3');
+const path = require('path');
+const fs = require('fs');
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: process.env.DB_PORT || 3306,
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'pdf_admin',
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0
-});
+// 确保 data 目录存在
+const dbPath = process.env.DB_STORAGE || path.join(__dirname, '../../data/pdf_admin.db');
+const dbDir = path.dirname(dbPath);
 
-// 测试连接
-pool.getConnection()
-  .then(conn => {
-    console.log('数据库连接成功');
-    conn.release();
-  })
-  .catch(err => {
-    console.error('数据库连接失败:', err.message);
-  });
+if (!fs.existsSync(dbDir)) {
+  fs.mkdirSync(dbDir, { recursive: true });
+}
 
-module.exports = pool;
+const db = new Database(dbPath);
+
+// 启用外键约束
+db.pragma('foreign_keys = ON');
+
+console.log('数据库连接成功:', dbPath);
+
+module.exports = db;

@@ -4,7 +4,7 @@ const multer = require('multer');
 const path = require('path');
 const fs = require('fs');
 const auth = require('../middleware/auth');
-const pool = require('../config/database');
+const db = require('../config/database');
 
 // 配置文件上传
 const storage = multer.diskStorage({
@@ -34,7 +34,7 @@ const upload = multer({
 });
 
 // 上传PDF
-router.post('/upload', auth, upload.single('file'), async (req, res) => {
+router.post('/upload', auth, upload.single('file'), (req, res) => {
   try {
     if (!req.file) {
       return res.status(400).json({
@@ -47,22 +47,19 @@ router.post('/upload', auth, upload.single('file'), async (req, res) => {
     const filePath = `/pdfs/${req.file.filename}`;
 
     // 保存PDF记录
-    const [result] = await pool.query(
-      'INSERT INTO pdfs (filename, original_name, file_path, file_size, category_id, user_id) VALUES (?, ?, ?, ?, ?, ?)',
-      [req.file.filename, req.file.originalname, filePath, req.file.size, categoryId || null, req.user.id]
-    );
+    const result = db.prepare(
+      'INSERT INTO pdfs (filename, original_name, file_path, file_size, category_id, user_id) VALUES (?, ?, ?, ?, ?, ?)'
+    ).run(req.file.filename, req.file.originalname, filePath, req.file.size, categoryId || null, req.user.id);
 
-    const pdfId = result.insertId;
+    const pdfId = result.lastInsertRowid;
 
     // 保存别名
     if (aliases) {
       const aliasList = typeof aliases === 'string' ? JSON.parse(aliases) : aliases;
+      const insertAlias = db.prepare('INSERT INTO pdf_aliases (pdf_id, alias_name) VALUES (?, ?)');
       for (const alias of aliasList) {
         if (alias.trim()) {
-          await pool.query(
-            'INSERT INTO pdf_aliases (pdf_id, alias_name) VALUES (?, ?)',
-            [pdfId, alias.trim()]
-          );
+          insertAlias.run(pdfId, alias.trim());
         }
       }
     }
@@ -87,14 +84,14 @@ router.post('/upload', auth, upload.single('file'), async (req, res) => {
 });
 
 // 获取PDF列表
-router.get('/list', auth, async (req, res) => {
+router.get('/list', auth, (req, res) => {
   try {
     const { keyword, categoryId, page = 1, pageSize = 20 } = req.query;
     const offset = (page - 1) * pageSize;
 
     let sql = `
       SELECT p.*, c.name as category_name,
-        (SELECT GROUP_CONCAT(alias_name SEPARATOR '|||') FROM pdf_aliases WHERE pdf_id = p.id) as aliases
+        (SELECT GROUP_CONCAT(alias_name, '|||') FROM pdf_aliases WHERE pdf_id = p.id) as aliases
       FROM pdfs p
       LEFT JOIN categories c ON p.category_id = c.id
       WHERE 1=1
@@ -114,7 +111,7 @@ router.get('/list', auth, async (req, res) => {
     sql += ` ORDER BY p.created_at DESC LIMIT ? OFFSET ?`;
     params.push(parseInt(pageSize), parseInt(offset));
 
-    const [pdfs] = await pool.query(sql, params);
+    const pdfs = db.prepare(sql).all(...params);
 
     // 处理别名
     const processedPdfs = pdfs.map(pdf => ({
@@ -133,7 +130,7 @@ router.get('/list', auth, async (req, res) => {
       countSql += ` AND p.category_id = ?`;
       countParams.push(categoryId);
     }
-    const [[{ total }]] = await pool.query(countSql, countParams);
+    const { total } = db.prepare(countSql).get(...countParams);
 
     res.json({
       success: true,
@@ -154,25 +151,21 @@ router.get('/list', auth, async (req, res) => {
 });
 
 // 更新PDF信息
-router.put('/:id', auth, async (req, res) => {
+router.put('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
     const { originalName, categoryId, aliases } = req.body;
 
-    await pool.query(
-      'UPDATE pdfs SET original_name = ?, category_id = ? WHERE id = ?',
-      [originalName, categoryId || null, id]
-    );
+    db.prepare('UPDATE pdfs SET original_name = ?, category_id = ? WHERE id = ?')
+      .run(originalName, categoryId || null, id);
 
     // 更新别名
     if (aliases) {
-      await pool.query('DELETE FROM pdf_aliases WHERE pdf_id = ?', [id]);
+      db.prepare('DELETE FROM pdf_aliases WHERE pdf_id = ?').run(id);
+      const insertAlias = db.prepare('INSERT INTO pdf_aliases (pdf_id, alias_name) VALUES (?, ?)');
       for (const alias of aliases) {
         if (alias.trim()) {
-          await pool.query(
-            'INSERT INTO pdf_aliases (pdf_id, alias_name) VALUES (?, ?)',
-            [id, alias.trim()]
-          );
+          insertAlias.run(id, alias.trim());
         }
       }
     }
@@ -191,13 +184,13 @@ router.put('/:id', auth, async (req, res) => {
 });
 
 // 删除PDF
-router.delete('/:id', auth, async (req, res) => {
+router.delete('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
 
     // 获取文件路径
-    const [pdfs] = await pool.query('SELECT file_path FROM pdfs WHERE id = ?', [id]);
-    if (pdfs.length === 0) {
+    const pdf = db.prepare('SELECT file_path FROM pdfs WHERE id = ?').get(id);
+    if (!pdf) {
       return res.status(404).json({
         success: false,
         message: '文件不存在'
@@ -205,13 +198,13 @@ router.delete('/:id', auth, async (req, res) => {
     }
 
     // 删除物理文件
-    const filePath = path.join(__dirname, '../../uploads', pdfs[0].file_path);
+    const filePath = path.join(__dirname, '../../uploads', pdf.file_path);
     if (fs.existsSync(filePath)) {
       fs.unlinkSync(filePath);
     }
 
     // 删除数据库记录（别名会级联删除）
-    await pool.query('DELETE FROM pdfs WHERE id = ?', [id]);
+    db.prepare('DELETE FROM pdfs WHERE id = ?').run(id);
 
     res.json({
       success: true,
@@ -227,33 +220,33 @@ router.delete('/:id', auth, async (req, res) => {
 });
 
 // 获取单个PDF详情
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', auth, (req, res) => {
   try {
     const { id } = req.params;
 
-    const [pdfs] = await pool.query(`
+    const pdf = db.prepare(`
       SELECT p.*, c.name as category_name,
-        (SELECT GROUP_CONCAT(alias_name SEPARATOR '|||') FROM pdf_aliases WHERE pdf_id = p.id) as aliases
+        (SELECT GROUP_CONCAT(alias_name, '|||') FROM pdf_aliases WHERE pdf_id = p.id) as aliases
       FROM pdfs p
       LEFT JOIN categories c ON p.category_id = c.id
       WHERE p.id = ?
-    `, [id]);
+    `).get(id);
 
-    if (pdfs.length === 0) {
+    if (!pdf) {
       return res.status(404).json({
         success: false,
         message: 'PDF不存在'
       });
     }
 
-    const pdf = {
-      ...pdfs[0],
-      aliases: pdfs[0].aliases ? pdfs[0].aliases.split('|||') : []
+    const result = {
+      ...pdf,
+      aliases: pdf.aliases ? pdf.aliases.split('|||') : []
     };
 
     res.json({
       success: true,
-      pdf
+      pdf: result
     });
   } catch (error) {
     console.error('获取详情错误:', error);
